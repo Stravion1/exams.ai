@@ -12,7 +12,7 @@ const ok = (name, cond, extra = '') => {
   }
 }
 
-const neet = { exam: 'neet-ug', subjects: ['Physics', 'Chemistry', 'Botany', 'Zoology'], questions: 180 }
+const neet = { exam: 'neet-ug', subjects: ['Physics', 'Chemistry', 'Botany', 'Zoology'] }
 
 const fullPaper = `Question 1: Which of the following is the SI unit of force?
 Options:
@@ -71,11 +71,35 @@ Solution: It follows from the definition of constant acceleration along a straig
 `,
   )
   .join('\n')
-const jee = parsePaper(jeeText, { exam: 'jee-main', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 6 })
+const jee = parsePaper(jeeText, { exam: 'jee-main', subjects: ['Physics', 'Chemistry', 'Mathematics'] })
 ok('six questions', jee.questions.length === 6, String(jee.questions.length))
 ok('first third is Physics', jee.questions[0]?.subject === 'Physics', jee.questions[0]?.subject)
 ok('middle third is Chemistry', jee.questions[2]?.subject === 'Chemistry', jee.questions[2]?.subject)
 ok('last third is Mathematics', jee.questions[5]?.subject === 'Mathematics', jee.questions[5]?.subject)
+
+console.log("split follows the paper's own numbering, not the usual count")
+// JEE Main prints 75 questions in some sessions and 90 in others; NEET 200 until
+// 2024 and 180 since. A fixed count put the last five Physics questions of a
+// 90-question paper into Chemistry.
+const longPaper = Array.from(
+  { length: 90 },
+  // A word, not a bare digit: prompt normalisation drops one-character tokens,
+  // so single-digit numbers alone let different questions collapse into one.
+  (_, i) => `Question ${i + 1}: A body labelled item${i + 1} of mass ${i + 3} kg moves along a straight track under a force.
+Options:
+(1)   one
+(2)   two
+(3)   three
+(4)   four
+Answer: (1)
+Solution: It follows from the definition of constant acceleration along a straight line.
+`,
+).join('\n')
+const long = parsePaper(longPaper, { exam: 'jee-main', subjects: ['Physics', 'Chemistry', 'Mathematics'] })
+ok('ninety questions', long.questions.length === 90, String(long.questions.length))
+ok('the last Physics question stays Physics', long.questions[29]?.subject === 'Physics', long.questions[29]?.subject)
+ok('the first Chemistry question is Chemistry', long.questions[30]?.subject === 'Chemistry', long.questions[30]?.subject)
+ok('the last question is Mathematics', long.questions[89]?.subject === 'Mathematics', long.questions[89]?.subject)
 
 console.log('chapter set format')
 const chapterHead = (n) => `Q${n} Step-by-step solution Q${n} Step-by-step solution\nprepwiser.in/neet/questions/neet-2023-cell-cycle\n`

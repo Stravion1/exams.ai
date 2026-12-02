@@ -31,8 +31,6 @@ export type ParseFormat = 'full-paper' | 'chapter-set' | 'none'
 export type ParseOptions = {
   exam: string
   subjects: string[]
-  /** Questions in the real paper, when the exam has a fixed count. */
-  questions?: number | null
   /** File name, used to name the chapter for a chapter-set upload. */
   name?: string
 }
@@ -183,8 +181,13 @@ function subjectFor(opts: ParseOptions, n: number, total: number) {
 export function parseFullPaper(text: string, opts: ParseOptions): ParsedQuestion[] {
   const starts = [...text.matchAll(/Question\s+(\d+)\s*:/g)]
   if (!starts.length) return []
-  const highest = Math.max(...starts.map((m) => Number(m[1])))
-  const total = opts.questions ?? highest
+  /*
+    The paper's own numbering decides the subject split, not the exam's usual
+    count: JEE Main prints 75 questions in some sessions and 90 in others, and
+    NEET 200 until 2024 and 180 since. Trusting a fixed count put the last five
+    Physics questions of a 90-question JEE paper into Chemistry.
+  */
+  const total = Math.max(...starts.map((m) => Number(m[1])))
   const questions: ParsedQuestion[] = []
   const seen = new Set<string>()
 

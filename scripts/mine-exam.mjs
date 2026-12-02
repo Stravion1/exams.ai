@@ -30,11 +30,12 @@ const FORCE = args.includes('--force')
 const EXAM = valueOf('exam') ?? 'jee-main'
 const MATCH = valueOf('match')
 
-// `bank` is the file name stem src/lib/bank.ts loads for that exam.
+// `bank` is the file name stem src/lib/bank.ts loads for that exam. The subject
+// split comes from each paper's own numbering, so no question count is needed.
 const EXAMS = {
-  'jee-main': { name: 'JEE Main', bank: 'jee-main', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 75, files: /jee\s*main|main\s*jee/i },
-  'jee-advanced': { name: 'JEE Advanced', bank: 'jee-advanced', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 54, files: /jee\s*advanced|advanced\s*jee/i },
-  'neet-ug': { name: 'NEET UG', bank: 'neet', subjects: ['Physics', 'Chemistry', 'Botany', 'Zoology'], questions: 180, files: /^neet/i },
+  'jee-main': { name: 'JEE Main', bank: 'jee-main', subjects: ['Physics', 'Chemistry', 'Mathematics'], files: /jee\s*main|main\s*jee/i },
+  'jee-advanced': { name: 'JEE Advanced', bank: 'jee-advanced', subjects: ['Physics', 'Chemistry', 'Mathematics'], files: /jee\s*advanced|advanced\s*jee/i },
+  'neet-ug': { name: 'NEET UG', bank: 'neet', subjects: ['Physics', 'Chemistry', 'Botany', 'Zoology'], files: /^neet/i },
 }
 
 const config = EXAMS[EXAM]
@@ -80,12 +81,7 @@ for (const [i, name] of picked.entries()) {
   const text = await pdfText(join(ROOT, name))
   const year = yearOf(name)
   const paperId = `${EXAM}-${year ?? 'paper'}-${i}`
-  const { questions, format } = parsePaper(text, {
-    exam: EXAM,
-    subjects: config.subjects,
-    questions: config.questions,
-    name,
-  })
+  const { questions, format } = parsePaper(text, { exam: EXAM, subjects: config.subjects, name })
   for (const q of questions) {
     all.push({ ...q, paperId, paperName: name, year, key: promptHash(q.prompt) })
   }

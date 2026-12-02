@@ -196,12 +196,7 @@ export function ExamSpace({ slug }: { slug: string }) {
       network. A model is only asked for a layout the parser does not know.
     */
     setJobs((j) => ({ ...j, [paper.id]: { name: paper.name, stage: 'Reading questions', pct: 20 } }))
-    const parsed = parsePaper(text, {
-      exam: exam.slug,
-      subjects: exam.subjects,
-      questions: exam.pattern.questions,
-      name: paper.name,
-    })
+    const parsed = parsePaper(text, { exam: exam.slug, subjects: exam.subjects, name: paper.name })
     if (parsed.questions.length) {
       const read: BankQuestion[] = parsed.questions.map((q, i) => ({
         id: `${paper.id}:${i}`,
