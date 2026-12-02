@@ -22,6 +22,8 @@ export type ParsedQuestion = {
   options: string[]
   answer: number
   why: string
+  /** The sitting a chapter set prints beside the question, when it prints one. */
+  year?: number | null
 }
 
 export type ParseFormat = 'full-paper' | 'chapter-set' | 'none'
@@ -122,7 +124,7 @@ function runOfFour(seg: string, marks: Mark[], style: string) {
   return null
 }
 
-export function findOptions(seg: string): { at: number; options: string[]; style: string } {
+function findOptions(seg: string): { at: number; options: string[]; style: string } {
   for (const filter of [true, false]) {
     let best: { at: number; options: string[]; style: string } | null = null
     for (const { style, re, value } of STYLES) {
@@ -258,6 +260,8 @@ export function parseChapterSet(text: string, opts: ParseOptions): ParsedQuestio
     const answer = answers.get(Number(h[1]))
     if (answer === undefined) continue
 
+    const slug = body.match(/prepwiser\.in\/neet\/questions\/([a-z0-9-]+)/i)?.[1] ?? ''
+    const year = Number(slug.match(/neet-(\d{4})/)?.[1] ?? 0) || null
     const urlEnd = body.match(/prepwiser\.in\/neet\/questions\/\S+/i)
     const inner = urlEnd ? body.slice((urlEnd.index ?? 0) + urlEnd[0].length) : body
     const { options: rawOptions, at } = findOptions(inner)
@@ -270,7 +274,7 @@ export function parseChapterSet(text: string, opts: ParseOptions): ParsedQuestio
     const key = promptHash(stem)
     if (seen.has(key)) continue
     seen.add(key)
-    questions.push({ subject, topic, prompt: stem, options, answer, why: '' })
+    questions.push({ subject, topic, prompt: stem, options, answer, why: '', year })
   }
   return questions
 }

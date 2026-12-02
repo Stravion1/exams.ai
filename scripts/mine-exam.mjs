@@ -11,12 +11,13 @@
 // NEET keeps its own miner (`mine-neet.mjs`), which also folds in the PrepWiser
 // chapter sets and borrows printed working between them; this script refuses to
 // overwrite that bank unless it is told to with --force.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 import { parsePaper } from '../src/lib/parsePaper.ts'
-import { normalisePrompt, promptHash, rankBank } from '../src/lib/archive.ts'
+import { promptHash, rankBank } from '../src/lib/archive.ts'
+import { pdfText } from './pdf-text.mjs'
+import { writeBank } from './write-bank.mjs'
 
 const ROOT = new URL('..', import.meta.url).pathname
 const args = process.argv.slice(2)
@@ -29,10 +30,11 @@ const FORCE = args.includes('--force')
 const EXAM = valueOf('exam') ?? 'jee-main'
 const MATCH = valueOf('match')
 
+// `bank` is the file name stem src/lib/bank.ts loads for that exam.
 const EXAMS = {
-  'jee-main': { name: 'JEE Main', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 75, files: /jee\s*main|main\s*jee/i },
-  'jee-advanced': { name: 'JEE Advanced', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 54, files: /jee\s*advanced|advanced\s*jee/i },
-  'neet-ug': { name: 'NEET UG', subjects: ['Physics', 'Chemistry', 'Botany', 'Zoology'], questions: 180, files: /^neet/i },
+  'jee-main': { name: 'JEE Main', bank: 'jee-main', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 75, files: /jee\s*main|main\s*jee/i },
+  'jee-advanced': { name: 'JEE Advanced', bank: 'jee-advanced', subjects: ['Physics', 'Chemistry', 'Mathematics'], questions: 54, files: /jee\s*advanced|advanced\s*jee/i },
+  'neet-ug': { name: 'NEET UG', bank: 'neet', subjects: ['Physics', 'Chemistry', 'Botany', 'Zoology'], questions: 180, files: /^neet/i },
 }
 
 const config = EXAMS[EXAM]
@@ -50,25 +52,6 @@ if (WRITE && EXAM === 'neet-ug' && !FORCE) {
 /* ---------------------------------------------------------------- */
 /* text                                                              */
 /* ---------------------------------------------------------------- */
-
-async function textOf(path) {
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), useSystemFonts: true }).promise
-  const pages = []
-  for (let n = 1; n <= doc.numPages; n++) {
-    const page = await doc.getPage(n)
-    const content = await page.getTextContent()
-    let line = ''
-    for (const item of content.items) {
-      if (!('str' in item)) continue
-      line += item.str
-      line += 'hasEOL' in item && item.hasEOL ? '\n' : ' '
-    }
-    pages.push(line)
-    page.cleanup()
-  }
-  doc.cleanup()
-  return pages.join('\n')
-}
 
 /* ---------------------------------------------------------------- */
 /* pick the papers                                                   */
@@ -94,7 +77,7 @@ const all = []
 console.log(`exam=${EXAM}  papers matched=${picked.length}\n`)
 
 for (const [i, name] of picked.entries()) {
-  const text = await textOf(join(ROOT, name))
+  const text = await pdfText(join(ROOT, name))
   const year = yearOf(name)
   const paperId = `${EXAM}-${year ?? 'paper'}-${i}`
   const { questions, format } = parsePaper(text, {
@@ -193,38 +176,9 @@ if (!WRITE) {
 /* write the compact bank the app loads                              */
 /* ---------------------------------------------------------------- */
 
-mkdirSync(join(ROOT, 'public/data'), { recursive: true })
-
-const paperIndex = new Map()
-const papers = []
-for (const q of all) {
-  if (paperIndex.has(q.paperId)) continue
-  paperIndex.set(q.paperId, papers.length)
-  papers.push([q.paperId, q.year ?? null, q.paperName])
-}
-
-const rows = all.map((q) => {
-  const row = [paperIndex.get(q.paperId), q.subject, q.topic, q.prompt, q.options, q.answer]
-  if (q.why) {
-    row.push(q.why)
-    if (q.whySource === 'shared') row.push(1, paperIndex.get(q.whyFromPaper) ?? 0)
-  }
-  return row
-})
-
-const keyConflicts = {}
-all.forEach((q, i) => {
-  if (q.keyConflict) keyConflicts[i] = q.keyConflict
-})
-
-const json = JSON.stringify({ v: 1, papers, rows, conflicts: keyConflicts })
-const plain = join(ROOT, `public/data/${EXAM}-bank.json`)
-const gz = join(ROOT, `public/data/${EXAM}-bank.jsonz`)
-writeFileSync(plain, json)
-writeFileSync(gz, Bun.gzipSync(json, { level: 9 }))
-writeFileSync(join(ROOT, `public/data/${EXAM}-topics.json`), JSON.stringify(chapters))
+const stats = writeBank(config.bank, all, chapters)
 
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`
-console.log(`\nwrote ${EXAM}-bank.json ${kb(json.length)} (fetch uses ${kb(readFileSync(gz).length)} gzipped),`)
-console.log(`  ${all.length} questions in ${papers.length} papers, ${chapters.length} chapter names, ${Object.keys(keyConflicts).length} disputed keys.`)
+console.log(`\nwrote ${EXAM}-bank.json ${kb(stats.bytes)} (fetch uses ${kb(stats.gz)} gzipped),`)
+console.log(`  ${stats.questions} questions in ${stats.papers} papers, ${stats.chapters} chapter names, ${stats.conflicts} disputed keys.`)
 console.log(`  The ${config.name} page loads it on next visit.`)

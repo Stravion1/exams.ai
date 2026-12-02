@@ -109,6 +109,7 @@ ok('reads every question', set.questions.length === 3, String(set.questions.leng
 ok('takes the chapter from the file name', set.questions[0]?.topic === 'Cell Cycle and Cell Division', set.questions[0]?.topic)
 ok('takes the subject from the chapter', set.questions[0]?.subject === 'Biology', set.questions[0]?.subject)
 ok('reads the trailing answer key', set.questions.map((q) => q.answer).join(',') === '1,2,1', set.questions.map((q) => q.answer).join(','))
+ok('reads the sitting from the question link', set.questions[0]?.year === 2023, String(set.questions[0]?.year))
 
 console.log('unknown layouts')
 ok('plain prose yields nothing', parsePaper('These are my notes on photosynthesis. They have no questions.', neet).questions.length === 0)
