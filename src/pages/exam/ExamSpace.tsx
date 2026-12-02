@@ -25,6 +25,11 @@ import {
   yearFromName,
 } from '../../lib/archive'
 import type { BankQuestion, Paper } from '../../lib/archive'
+import { hasBundledBank, loadBundledBank } from '../../lib/bank'
+import type { TopicRow } from '../../lib/bank'
+import { checkModel } from '../../lib/aiStatus'
+import type { ModelStatus } from '../../lib/aiStatus'
+import { parsePaper } from '../../lib/parsePaper'
 import { EXAM_BY_SLUG } from '../../lib/exams'
 import { extractText } from '../../lib/pdf'
 import { MAX_FILES } from '../../shared/validate'
@@ -40,67 +45,6 @@ type Tab = 'papers' | 'bank' | 'practice' | 'mock' | 'ask'
 
 type Mined = { subject: string; topic: string; prompt: string; options: string[]; answer: number; why: string }
 
-/** A row of the pre-mined archive that ships with the build (public/data). */
-type BundledRow = Omit<BankQuestion, 'id' | 'exam' | 'key'>
-
-/** The shipped bank: a paper table plus positional question rows. */
-type CompactBank = {
-  v: number
-  papers: [string, number | null, string][]
-  rows: [number, string, string, string, string[], number, string?, number?, number?][]
-  /** Row index -> the answer a second source gives, where the two disagree. */
-  conflicts?: Record<string, string>
-}
-
-/*
-  The bank is shipped gzipped so the NEET page pulls ~260 KB instead of a
-  megabyte. The extension is `.jsonz` on purpose: the host decompresses any
-  `*.gz` it serves, which would make the compressed copy pointless. The plain
-  JSON next to it is the fallback for a browser without DecompressionStream.
-*/
-async function loadBundledBank(): Promise<BundledRow[]> {
-  let bank: CompactBank | null = null
-
-  if (typeof DecompressionStream !== 'undefined') {
-    const res = await fetch('/data/neet-bank.jsonz')
-    if (res.ok && res.body) {
-      try {
-        const stream = res.body.pipeThrough(new DecompressionStream('gzip'))
-        bank = JSON.parse(await new Response(stream).text()) as CompactBank
-      } catch {
-        bank = null
-      }
-    }
-  }
-
-  if (!bank) {
-    const plain = await fetch('/data/neet-bank.json')
-    if (!plain.ok) return []
-    bank = (await plain.json()) as CompactBank
-  }
-
-  return bank.rows.map(([paper, subject, topic, prompt, options, answer, why, shared, from], index) => {
-    const [paperId, year, paperName] = bank!.papers[paper] ?? ['', null, '']
-    return {
-      paperId,
-      paperName,
-      year,
-      subject,
-      topic,
-      prompt,
-      options,
-      answer,
-      why: why ?? '',
-      // 1 means the working was borrowed from the same question in another paper.
-      whySource: why ? (shared === 1 ? ('shared' as const) : ('printed' as const)) : undefined,
-      whyFrom: shared === 1 && typeof from === 'number' ? bank!.papers[from]?.[2] : undefined,
-      keyConflict: bank!.conflicts?.[String(index)],
-    }
-  })
-}
-
-/** One chapter's share of the past papers, with how many sittings it appeared in. */
-type TopicRow = { topic: string; questions: number; years: number; first: number; latest: number }
 
 /**
  * One exam's workspace: upload past papers, mine them into a question bank,
@@ -114,25 +58,56 @@ export function ExamSpace({ slug }: { slug: string }) {
   const [questions, setQuestions] = useState<BankQuestion[]>([])
   const [bundled, setBundled] = useState<BankQuestion[]>([])
   const [topics, setTopics] = useState<TopicRow[]>([])
-  const topicCounts = useMemo(() => new Map(topics.map((t) => [t.topic, t.questions])), [topics])
   /*
-    Questions repeat almost never in NEET, chapters repeat constantly. A chapter
-    is "in every sitting" when it appears in as many sittings as the best-covered
-    chapter in the bank does, which is every sitting the papers cover.
+    Chapter weights come from the exam's shipped topics file when it has one.
+    Every other exam — JEE Main before its papers are mined, and any exam whose
+    questions were uploaded — gets them counted from the questions themselves,
+    so the chapter analysis is never blank while questions exist.
+  */
+  const chapterRows = useMemo<TopicRow[]>(() => {
+    if (topics.length) return topics
+    const map = new Map<string, { topic: string; questions: number; years: Set<number | string>; first: number; latest: number }>()
+    for (const q of [...bundled, ...questions]) {
+      const topic = q.topic.trim()
+      if (!topic) continue
+      let row = map.get(topic)
+      if (!row) {
+        row = { topic, questions: 0, years: new Set(), first: 9999, latest: 0 }
+        map.set(topic, row)
+      }
+      row.questions++
+      if (typeof q.year === 'number' && q.year > 1990) {
+        row.years.add(q.year)
+        row.first = Math.min(row.first, q.year)
+        row.latest = Math.max(row.latest, q.year)
+      } else {
+        row.years.add(q.paperId)
+      }
+    }
+    return [...map.values()].map((r) => ({ topic: r.topic, questions: r.questions, years: r.years.size, first: r.first, latest: r.latest }))
+  }, [topics, bundled, questions])
+  const topicCounts = useMemo(() => new Map(chapterRows.map((t) => [t.topic, t.questions])), [chapterRows])
+  /*
+    Questions repeat almost never in these exams, chapters repeat constantly. A
+    chapter is "in every sitting" when it appears in as many sittings as the
+    best-covered chapter in the bank does, which is every sitting the papers
+    cover.
   */
   const everySitting = useMemo(() => {
-    if (!topics.length) return 0
-    const most = Math.max(...topics.map((t) => t.years))
-    return topics.filter((t) => t.years === most).length
-  }, [topics])
+    if (!chapterRows.length) return 0
+    const most = Math.max(...chapterRows.map((t) => t.years))
+    return chapterRows.filter((t) => t.years === most).length
+  }, [chapterRows])
   /* The years the papers here actually cover, for the chapter note. */
   const covered = useMemo(() => {
-    const years = topics.flatMap((t) => [t.first, t.latest]).filter((y) => y > 0 && y < 9999)
+    const years = chapterRows.flatMap((t) => [t.first, t.latest]).filter((y) => y > 0 && y < 9999)
     return years.length ? `${Math.min(...years)} to ${Math.max(...years)}` : ''
-  }, [topics])
+  }, [chapterRows])
   const [jobs, setJobs] = useState<Record<string, Job>>({})
   const [busy, setBusy] = useState(false)
-  const [aiReady, setAiReady] = useState<boolean | null>(null)
+  const [model, setModel] = useState<ModelStatus | null>(null)
+  /* True only when the model answered a real call, not merely when a key is set. */
+  const aiReady = model ? model.ok : null
   const toast = useToast()
 
   const reload = useCallback(async () => {
@@ -148,10 +123,7 @@ export function ExamSpace({ slug }: { slug: string }) {
 
   useEffect(() => {
     let live = true
-    fetch('/api/ai/status')
-      .then((r) => (r.ok ? (r.json() as Promise<{ configured?: boolean }>) : null))
-      .then((d) => live && d && setAiReady(!!d.configured))
-      .catch(() => {})
+    checkModel().then((s) => live && setModel(s))
     return () => {
       live = false
     }
@@ -163,26 +135,22 @@ export function ExamSpace({ slug }: { slug: string }) {
     added to the same ranking rather than replacing it.
   */
   useEffect(() => {
-    if (!exam || exam.slug !== 'neet-ug' || bundled.length) return
+    if (!exam || bundled.length) return
     let live = true
-    Promise.all([
-      loadBundledBank().catch(() => [] as BundledRow[]),
-      fetch('/data/neet-topics.json').then((r) => (r.ok ? (r.json() as Promise<TopicRow[]>) : [])),
-    ])
-      .then(([data, topicRows]) => {
-        if (!live) return
-        if (Array.isArray(topicRows) && topicRows.length) setTopics(topicRows)
-        if (!Array.isArray(data) || !data.length) return
+    loadBundledBank(exam.slug)
+      .catch(() => null)
+      .then((data) => {
+        if (!live || !data) return
+        if (data.topics.length) setTopics(data.topics)
         setBundled(
-          data.map((q, i) => ({
+          data.rows.map((q, i) => ({
             ...q,
             id: `bundled:${i}`,
-            exam: 'neet-ug',
+            exam: exam.slug,
             key: promptHash(q.prompt),
           })),
         )
       })
-      .catch(() => {})
     return () => {
       live = false
     }
@@ -216,6 +184,58 @@ export function ExamSpace({ slug }: { slug: string }) {
     const chunks = chunkText(text, 12_000, 30)
     if (!chunks.length) {
       const failed: Paper = { ...paper, status: 'error', error: 'No readable text. A scanned PDF needs OCR, which this build does not do yet.' }
+      await savePaper(failed)
+      setPapers((p) => p.map((x) => (x.id === paper.id ? failed : x)))
+      dropJob(paper.id)
+      return
+    }
+
+    /*
+      Read the paper here first. The parser knows the NEET solution-paper and
+      chapter-set layouts, so adding a paper works with no model, no key and no
+      network. A model is only asked for a layout the parser does not know.
+    */
+    setJobs((j) => ({ ...j, [paper.id]: { name: paper.name, stage: 'Reading questions', pct: 20 } }))
+    const parsed = parsePaper(text, {
+      exam: exam.slug,
+      subjects: exam.subjects,
+      questions: exam.pattern.questions,
+      name: paper.name,
+    })
+    if (parsed.questions.length) {
+      const read: BankQuestion[] = parsed.questions.map((q, i) => ({
+        id: `${paper.id}:${i}`,
+        exam: paper.exam,
+        paperId: paper.id,
+        paperName: paper.name,
+        year: paper.year,
+        subject: q.subject,
+        topic: q.topic,
+        prompt: q.prompt,
+        options: q.options,
+        answer: q.answer,
+        why: q.why,
+        whySource: q.why ? ('printed' as const) : undefined,
+        key: promptHash(q.prompt),
+      }))
+      await deleteQuestionsForPaper(paper.id)
+      await saveQuestions(read)
+      const finished: Paper = { ...paper, chars: text.length, status: 'done', questionCount: read.length, error: undefined }
+      await savePaper(finished)
+      setPapers((p) => p.map((x) => (x.id === paper.id ? finished : x)))
+      dropJob(paper.id)
+      await reload()
+      toast(`${read.length} questions read from ${paper.name}`)
+      return
+    }
+
+    if (!aiReady) {
+      const failed: Paper = {
+        ...paper,
+        status: 'error',
+        error:
+          'This layout was not recognised, and no model is connected to read it. Papers in the NEET solution format and PrepWiser chapter sets are read without a model.',
+      }
       await savePaper(failed)
       setPapers((p) => p.map((x) => (x.id === paper.id ? failed : x)))
       dropJob(paper.id)
@@ -381,7 +401,7 @@ export function ExamSpace({ slug }: { slug: string }) {
 
           {everySitting > 0 && (
             <p className="mt-3 text-[12.5px] text-faint">
-              {everySitting} of the {topics.length} chapters appear in every {exam.short} sitting the papers here cover{covered ? `, ${covered}` : ''}. Questions
+              {everySitting} of the {chapterRows.length} chapters appear in every {exam.short} sitting the papers here cover{covered ? `, ${covered}` : ''}. Questions
               do not repeat word for word, so those chapters lead the ranking instead.
             </p>
           )}
@@ -406,17 +426,34 @@ export function ExamSpace({ slug }: { slug: string }) {
       <div className="mx-auto max-w-6xl px-5 py-8 sm:px-8 lg:px-12">
         {bundled.length > 0 && (
           <Notice tone="success" className="mb-6">
-            <strong className="font-semibold">{bundled.length.toLocaleString()} NEET questions loaded</strong> from the papers and chapter sets
+            <strong className="font-semibold">{bundled.length.toLocaleString()} {exam.short} questions loaded</strong> from the papers and chapter sets
             committed to this repo. Ranked by repeat, then by how often the chapter is asked, then by recency. Upload your own papers to
             add to the same bank.
           </Notice>
         )}
 
-        {aiReady === false && (
-          <Notice tone="error" className="mb-6">
-            <strong className="font-semibold">No model connected.</strong> Add <code className="rounded bg-black/30 px-1.5 py-0.5">AI_API_KEY</code> to{' '}
-            <code className="mx-1 rounded bg-black/30 px-1.5 py-0.5">.dev.vars</code> (or run <code className="rounded bg-black/30 px-1.5 py-0.5">wrangler secret put AI_API_KEY</code>)
-            and restart. Reading and mining papers needs the model.
+        {bundled.length === 0 && stats.total === 0 && hasBundledBank(exam.slug) && (
+          <Notice tone="info" className="mb-6">
+            <strong className="font-semibold">No {exam.name} questions are in the bank yet.</strong> The paper pattern, marking and the Ask tab work
+            now; practice, mocks and chapter analysis fill in as soon as papers with answer keys are added.
+          </Notice>
+        )}
+
+        {model && !model.ok && (
+          <Notice tone="info" className="mb-6">
+            {model.configured ? (
+              <>
+                <strong className="font-semibold">The model is connected but not answering.</strong> {model.error ?? 'It did not reply.'}{' '}
+                Papers in the formats the offline reader knows still load, and the Ask tab answers from the bank without a model. Fix the key or its
+                billing in the provider's dashboard, then reload.
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold">No model connected.</strong> The bank, practice, mocks, chapter analysis and the Ask tab all run
+                on the data already here. Uploads are read offline for the NEET solution format and PrepWiser chapter sets; any other layout needs
+                a model: save <code className="rounded bg-black/30 px-1.5 py-0.5">AI_API_KEY</code> under Settings → Project settings → Secrets.
+              </>
+            )}
           </Notice>
         )}
 
@@ -426,7 +463,7 @@ export function ExamSpace({ slug }: { slug: string }) {
             papers={papers}
             jobs={jobs}
             busy={busy}
-            aiReady={aiReady !== false}
+            aiReady={aiReady === true}
             onFiles={addFiles}
             onDelete={removePaper}
             onReanalyse={analyseAgain}

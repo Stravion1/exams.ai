@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "bun scripts/dev-secrets.mjs && vite --host 0.0.0.0",
     "build": "vite build && node scripts/postbuild.mjs",
     "preview": "vite preview",
-    "test": "bun scripts/archive.test.mjs",
+    "test": "bun scripts/archive.test.mjs && bun scripts/local-tutor.test.mjs && bun scripts/parse-paper.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

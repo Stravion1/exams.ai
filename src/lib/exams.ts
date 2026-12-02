@@ -79,7 +79,7 @@ export const EXAMS: Exam[] = [
       'The gateway to NITs, IIITs and GFTIs, and the qualifier for JEE Advanced. Two sessions a year, best of the two counted.',
     stages: ['Session 1', 'Session 2'],
     subjects: ['Physics', 'Chemistry', 'Mathematics'],
-    pattern: p(75, 180, 300, '−1 on MCQ, none on numerical'),
+    pattern: p(75, 180, 300, '−1 for each wrong answer'),
     years: [2025, 2024, 2023, 2022],
     keywords: ['jee', 'engineering', 'iit', 'nit', 'b.tech', 'nta'],
   },

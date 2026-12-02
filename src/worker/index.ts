@@ -110,28 +110,46 @@ app.post('/api/upload', async (c) => {
   }
 })
 
-// The tutor: a real model call grounded in the document, or the scripted demo answer.
+/*
+  The tutor. Two ways in:
+
+    packId / context   the uploaded-document tutor
+    fallback + context the exam tutor: the browser has already answered from the
+                       exam's own bank, so the model only ever rewrites that
+                       evidence. With no key, or if the model fails, the prepared
+                       answer is returned and the student still gets the right
+                       option and the paper's working.
+*/
 app.post('/api/chat', async (c) => {
-  const b = await body<{ packId?: string; message: string; context?: unknown; history?: unknown }>(c)
+  const b = await body<{ packId?: string; message: string; context?: unknown; history?: unknown; fallback?: string }>(c)
   if (!b) return c.json(invalidJson, 400)
   const error = validateQuestion(b.message)
   if (error) return c.json({ error }, 422)
 
   const pack = typeof b.packId === 'string' ? PACK_BY_ID[b.packId] : undefined
   const context = readContext(b.context) ?? (pack ? contextOfPack(pack) : null)
+  const prior = typeof b.fallback === 'string' ? b.fallback.trim().slice(0, 6000) : ''
+
+  // The bank already answered; a context the browser could not shape is no
+  // reason to throw that answer away.
+  if (!context && prior) return c.json({ ok: true, ai: false, reply: { text: prior, cite: null, suggestions: [] } })
   if (!context) return c.json({ error: 'That document is no longer in your library.' }, 404)
 
   const cfg = aiConfig(c.env)
   if (!cfg) {
+    if (prior) return c.json({ ok: true, ai: false, reply: { text: prior, cite: null, suggestions: [] } })
     if (!pack) return c.json({ error: 'This document needs AI_API_KEY before its tutor can answer.' }, 503)
     return c.json({ ok: true, ai: false, reply: answer(pack, String(b.message)) })
   }
 
   try {
-    const reply = await askModel(cfg, context, String(b.message), readHistory(b.history))
+    const reply = await askModel(cfg, context, String(b.message), readHistory(b.history), prior)
     return c.json({ ok: true, ai: true, reply })
   } catch (err) {
-    return c.json({ error: failed(err, 'The model could not answer that.'), ai: true }, 502)
+    const detail = failed(err, 'The model could not answer that.')
+    // Never lose the answer the bank already gave: say what happened, keep the facts.
+    if (prior) return c.json({ ok: true, ai: false, degraded: detail, reply: { text: prior, cite: null, suggestions: [] } })
+    return c.json({ error: detail, ai: true }, 502)
   }
 })
 

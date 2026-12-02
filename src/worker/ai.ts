@@ -203,11 +203,19 @@ function readJson(raw: string): Record<string, unknown> | null {
   }
 }
 
-/** Answer one question about a document, with the thread so far. */
-export async function askModel(cfg: AiConfig, ctx: DocContext, question: string, history: AiTurn[]): Promise<AiReply> {
+/**
+ * Answer one question about a document, with the thread so far. `prior` is an
+ * answer the browser already built from the exam's own bank: the model is told
+ * to teach it better rather than re-derive it, so a written key from the paper
+ * can never be replaced by an invented one.
+ */
+export async function askModel(cfg: AiConfig, ctx: DocContext, question: string, history: AiTurn[], prior?: string): Promise<AiReply> {
   const messages: Msg[] = [{ role: 'system', content: SYSTEM_TUTOR }]
   for (const turn of history) messages.push({ role: turn.from === 'you' ? 'user' : 'assistant', content: turn.text })
-  messages.push({ role: 'user', content: `Document notes:\n${grounding(ctx)}\n\nStudent question: ${question}` })
+  const prepared = prior?.trim()
+    ? `\n\nAn answer already prepared from the exam's own data. Its facts, options and marked answers are authoritative: explain them better, never contradict them, and add nothing you cannot support from the notes.\n${prior.trim().slice(0, 4000)}`
+    : ''
+  messages.push({ role: 'user', content: `Document notes:\n${grounding(ctx)}${prepared}\n\nStudent question: ${question}` })
 
   const raw = await complete(cfg, messages, 900, 30_000)
   const o = readJson(raw)

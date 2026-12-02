@@ -61,7 +61,7 @@ export function PapersTab({
         </h2>
         <p className="mt-1.5 max-w-2xl text-[14px] text-muted">
           Papers with an answer key or printed solutions work best. Up to {MAX_FILES} files at once, {Math.round(MAX_BYTES / 1_048_576)} MB each. The
-          text is read in your browser; only the text goes to the model.
+          text is read in your browser, and the questions are pulled out here — no model and no upload of the file.
         </p>
 
         <label
@@ -77,7 +77,7 @@ export function PapersTab({
           }}
           className={cx(
             'mt-4 grid cursor-pointer place-items-center gap-3 rounded-[24px] border border-dashed px-6 py-10 text-center transition-colors focus-within:border-leaf',
-            !aiReady ? 'pointer-events-none border-line bg-white/2 opacity-60' : drag ? 'border-leaf bg-leaf-soft' : 'border-line-strong bg-white/3 hover:border-leaf/50',
+            drag ? 'border-leaf bg-leaf-soft' : 'border-line-strong bg-white/3 hover:border-leaf/50',
           )}
         >
           <span className="grid size-14 place-items-center rounded-2xl bg-leaf-soft text-leaf-text">
@@ -85,13 +85,18 @@ export function PapersTab({
           </span>
           <span className="text-[16px] font-medium">Drop {exam.short} papers here, or choose files</span>
           <span className="text-[13.5px] text-muted">PDF, TXT or Markdown. Scanned PDFs without a text layer need OCR first.</span>
+          {!aiReady && (
+            <span className="max-w-md text-[12.5px] text-faint">
+              NEET solution papers and PrepWiser chapter sets are read without a model; any other layout needs one for its questions to be found.
+            </span>
+          )}
           <input
             ref={input}
             type="file"
             multiple
             className="sr-only"
             accept=".pdf,.txt,.md"
-            disabled={!aiReady || busy}
+            disabled={busy}
             onChange={(e) => {
               pick(e.target.files)
               e.target.value = ''
@@ -136,7 +141,7 @@ export function PapersTab({
             title="No papers yet"
             body={`Add a ${exam.name} paper with its answer key and the bank fills itself: every question, its answer, why it is right, and the ones that repeat across years.`}
             action={
-              <Button variant="paper" icon={<FilePlus2 className="size-4" />} onClick={() => input.current?.click()} disabled={!aiReady || busy}>
+              <Button variant="paper" icon={<FilePlus2 className="size-4" />} onClick={() => input.current?.click()} disabled={busy}>
                 Choose files
               </Button>
             }
@@ -163,7 +168,7 @@ export function PapersTab({
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge tone={status.tone}>{status.label}</Badge>
-                      <IconButton label={`Read ${paper.name} again`} size="sm" disabled={!aiReady || busy} onClick={() => void onReanalyse(paper)}>
+                      <IconButton label={`Read ${paper.name} again`} size="sm" disabled={busy} onClick={() => void onReanalyse(paper)}>
                         <RotateCw className="size-4" />
                       </IconButton>
                       <IconButton label={`Remove ${paper.name}`} size="sm" onClick={() => setConfirm(paper)}>
